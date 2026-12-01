@@ -33,16 +33,39 @@ def test_detects_cii_invoice(cii_invoice_path: Path) -> None:
     assert is_xrechnung_xml(cii_invoice_path)
 
 
-def test_rejects_generic_ubl_invoice_without_xrechnung_profile(tmp_path: Path) -> None:
-    f = tmp_path / "generic-ubl.xml"
-    f.write_text(
-        """<?xml version="1.0" encoding="UTF-8"?>
+_UBL_WITH_CUSTOMIZATION_ID = """<?xml version="1.0" encoding="UTF-8"?>
 <Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"
          xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">
-  <cbc:CustomizationID>urn:cen.eu:en16931:2017</cbc:CustomizationID>
+  <cbc:CustomizationID>{customization_id}</cbc:CustomizationID>
   <cbc:ID>INV-1</cbc:ID>
 </Invoice>
-""",
+"""
+
+
+@pytest.mark.parametrize(
+    "customization_id",
+    [
+        # Bare EN 16931
+        "urn:cen.eu:en16931:2017",
+        # Dutch NLCIUS
+        "urn:cen.eu:en16931:2017#compliant#urn:fdc:nen.nl:nlcius:v1.0",
+        # Peppol BIS Billing 3.0
+        "urn:cen.eu:en16931:2017#compliant#urn:fdc:peppol.eu:2017:poacc:billing:3.0",
+    ],
+)
+def test_accepts_ubl_invoice_with_non_xrechnung_en16931_profile(
+    tmp_path: Path,
+    customization_id: str,
+) -> None:
+    f = tmp_path / "en16931-ubl.xml"
+    f.write_text(_UBL_WITH_CUSTOMIZATION_ID.format(customization_id=customization_id))
+    assert is_xrechnung_xml(f)
+
+
+def test_rejects_ubl_invoice_without_en16931_profile(tmp_path: Path) -> None:
+    f = tmp_path / "non-en16931-ubl.xml"
+    f.write_text(
+        _UBL_WITH_CUSTOMIZATION_ID.format(customization_id="urn:example:custom:1.0"),
     )
     assert not is_xrechnung_xml(f)
 
@@ -390,21 +413,21 @@ def test_validate_ubl_without_customizationid_explains() -> None:
     assert "CustomizationID" in str(excinfo.value)
 
 
-def test_validate_ubl_generic_en16931_explains() -> None:
+def test_validate_ubl_non_en16931_explains() -> None:
     bad = (
         b'<?xml version="1.0"?>\n'
         b'<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"\n'
         b'xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">\n'
-        b"<cbc:CustomizationID>urn:cen.eu:en16931:2017</cbc:CustomizationID></Invoice>"
+        b"<cbc:CustomizationID>urn:example:custom:1.0</cbc:CustomizationID></Invoice>"
     )
     with pytest.raises(ErechnungValidationError) as excinfo:
         validate_german_erechnung_xml(bad)
     msg = str(excinfo.value)
+    assert "urn:example:custom:1.0" in msg
     assert "urn:cen.eu:en16931:2017" in msg
-    assert "xrechnung" in msg.lower()
 
 
-def test_validate_cii_with_basic_profile_explains() -> None:
+def test_validate_cii_with_basic_wl_profile_explains() -> None:
     bad = (
         b'<?xml version="1.0"?>\n'
         b"<rsm:CrossIndustryInvoice\n"
@@ -413,7 +436,7 @@ def test_validate_cii_with_basic_profile_explains() -> None:
         b'ReusableAggregateBusinessInformationEntity:100">'
         b"<rsm:ExchangedDocumentContext>"
         b"<ram:GuidelineSpecifiedDocumentContextParameter>"
-        b"<ram:ID>urn:factur-x.eu:1p0:basic</ram:ID>"
+        b"<ram:ID>urn:factur-x.eu:1p0:basicwl</ram:ID>"
         b"</ram:GuidelineSpecifiedDocumentContextParameter>"
         b"</rsm:ExchangedDocumentContext>"
         b"</rsm:CrossIndustryInvoice>"
@@ -421,8 +444,33 @@ def test_validate_cii_with_basic_profile_explains() -> None:
     with pytest.raises(ErechnungValidationError) as excinfo:
         validate_german_erechnung_xml(bad)
     msg = str(excinfo.value)
-    assert "urn:factur-x.eu:1p0:basic" in msg
-    assert "EN16931" in msg or "MINIMUM" in msg or "BASIC" in msg
+    assert "urn:factur-x.eu:1p0:basicwl" in msg
+    assert "BASIC WL" in msg
+
+
+@pytest.mark.parametrize(
+    "profile_id",
+    [
+        "urn:cen.eu:en16931:2017#compliant#urn:factur-x.eu:1p0:basic",
+        "urn:cen.eu:en16931:2017#compliant#urn:zugferd.de:2p0:basic",
+    ],
+)
+def test_validate_cii_accepts_basic_profile(profile_id: str) -> None:
+    """BASIC is a CIUS of EN 16931 and thus a valid E-Rechnung."""
+    xml = (
+        b'<?xml version="1.0"?>\n'
+        b"<rsm:CrossIndustryInvoice\n"
+        b'xmlns:rsm="urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100"\n'
+        b'xmlns:ram="urn:un:unece:uncefact:data:standard:'
+        b'ReusableAggregateBusinessInformationEntity:100">'
+        b"<rsm:ExchangedDocumentContext>"
+        b"<ram:GuidelineSpecifiedDocumentContextParameter>"
+        b"<ram:ID>" + profile_id.encode() + b"</ram:ID>"
+        b"</ram:GuidelineSpecifiedDocumentContextParameter>"
+        b"</rsm:ExchangedDocumentContext>"
+        b"</rsm:CrossIndustryInvoice>"
+    )
+    validate_german_erechnung_xml(xml)
 
 
 @pytest.mark.parametrize(
