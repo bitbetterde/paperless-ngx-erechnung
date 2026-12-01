@@ -131,8 +131,13 @@ def pdf_has_zugferd_attachment_name(path: Path) -> bool:
         return False
 
 
-def validate_german_erechnung_xml(xml_bytes: bytes) -> None:
-    """Strict validation. Raise ErechnungValidationError with a UI-safe reason."""
+def parse_invoice_xml(xml_bytes: bytes) -> etree._Element:
+    """Parse untrusted invoice XML and return its root element.
+
+    Rejects any DOCTYPE: rendering passes the original bytes to Saxon, which
+    loads external DTDs and expands their entities on its own (outbound
+    requests, local file reads). EN 16931 invoices never declare a DTD.
+    """
     try:
         root = etree.fromstring(xml_bytes, parser=_XML_PARSER)
     except etree.XMLSyntaxError as exc:
@@ -141,6 +146,16 @@ def validate_german_erechnung_xml(xml_bytes: bytes) -> None:
         col = exc.offset or 0
         msg = f"XML parse error at line {line}, column {col}: {exc.msg}"
         raise ErechnungValidationError(msg) from exc
+
+    if root.getroottree().docinfo.doctype:
+        msg = "XML with a DOCTYPE declaration is not accepted."
+        raise ErechnungValidationError(msg)
+    return root
+
+
+def validate_german_erechnung_xml(xml_bytes: bytes) -> None:
+    """Strict validation. Raise ErechnungValidationError with a UI-safe reason."""
+    root = parse_invoice_xml(xml_bytes)
 
     if root.tag not in _XRECHNUNG_ROOT_TAGS:
         msg = (

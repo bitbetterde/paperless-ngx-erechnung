@@ -37,7 +37,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from lxml import etree
+from paperless_ngx_erechnung.detection import ErechnungValidationError
+from paperless_ngx_erechnung.detection import parse_invoice_xml
 
 logger = logging.getLogger("paperless_ngx_erechnung.rendering")
 
@@ -116,8 +117,8 @@ def render_xrechnung_to_pdf(xml_bytes: bytes, out_pdf: Path) -> None:
 def _select_normalizer(xml_bytes: bytes) -> str:
     """Return the stage-1 stylesheet filename for the given XML's root."""
     try:
-        root = etree.fromstring(xml_bytes)
-    except etree.XMLSyntaxError as exc:
+        root = parse_invoice_xml(xml_bytes)
+    except ErechnungValidationError as exc:
         msg = f"Could not parse invoice XML for rendering: {exc}"
         raise RuntimeError(msg) from exc
 

@@ -114,6 +114,30 @@ def test_parse_raises_parse_error_for_generic_en16931(tmp_path: Path) -> None:
     assert "xrechnung" in msg.lower()
 
 
+@pytest.fixture
+def doctype_invoice_path(tmp_path: Path, ubl_invoice_bytes: bytes) -> Path:
+    """The UBL sample with an external DTD that Saxon would fetch if reached."""
+    decl, sep, body = ubl_invoice_bytes.partition(b"?>")
+    f = tmp_path / "doctype.xml"
+    f.write_bytes(
+        decl + sep + b'<!DOCTYPE Invoice SYSTEM "http://127.0.0.1:9/x.dtd">' + body
+    )
+    return f
+
+
+def test_parse_rejects_doctype(doctype_invoice_path: Path) -> None:
+    from documents.parsers import ParseError  # noqa: PLC0415
+
+    with XRechnungParser() as parser, pytest.raises(ParseError, match="DOCTYPE"):
+        parser.parse(doctype_invoice_path, "application/xml", produce_archive=False)
+
+
+def test_thumbnail_rejects_doctype_without_parse(doctype_invoice_path: Path) -> None:
+    """Thumbnail regeneration renders without parse(), so the renderer checks too."""
+    with XRechnungParser() as parser, pytest.raises(RuntimeError, match="DOCTYPE"):
+        parser.get_thumbnail(doctype_invoice_path, "application/xml")
+
+
 def test_score_wins_for_xrechnung(ubl_invoice_path: Path) -> None:
     score = XRechnungParser.score(
         "application/xml",
