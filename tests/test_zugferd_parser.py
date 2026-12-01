@@ -199,20 +199,8 @@ def test_score_declines_pdf_with_broken_attachment(tmp_path: Path) -> None:
     assert ZUGFeRDParser.score("application/pdf", "stub.pdf", out) is None
 
 
-@pytest.mark.parametrize(
-    "profile",
-    [
-        "urn:factur-x.eu:1p0:minimum",
-        "urn:factur-x.eu:1p0:basicwl",
-        "urn:cen.eu:en16931:2017#compliant#urn:factur-x.eu:1p0:basic",
-    ],
-)
-def test_score_declines_pdf_with_unaccepted_profile(
-    tmp_path: Path,
-    cii_invoice_bytes: bytes,
-    profile: str,
-) -> None:
-    """Sub-EN16931 profiles fall through to the built-in PDF parser."""
+def _cii_with_profile(cii_invoice_bytes: bytes, profile: str) -> bytes:
+    """Return the CII sample with its guideline (profile) ID replaced."""
     import re  # noqa: PLC0415
 
     xml, count = re.subn(
@@ -223,8 +211,50 @@ def test_score_declines_pdf_with_unaccepted_profile(
         flags=re.DOTALL,
     )
     assert count == 1
+    return xml
+
+
+@pytest.mark.parametrize(
+    "profile",
+    [
+        "urn:factur-x.eu:1p0:minimum",
+        "urn:factur-x.eu:1p0:basicwl",
+        "urn:zugferd.de:2p0:basicwl",
+    ],
+)
+def test_score_declines_pdf_with_unaccepted_profile(
+    tmp_path: Path,
+    cii_invoice_bytes: bytes,
+    profile: str,
+) -> None:
+    """MINIMUM and BASIC WL fall through to the built-in PDF parser."""
+    xml = _cii_with_profile(cii_invoice_bytes, profile)
     out = _pdf_with_attachment(tmp_path / "sub.pdf", xml)
     assert ZUGFeRDParser.score("application/pdf", "sub.pdf", out) is None
+
+
+@pytest.mark.parametrize(
+    "profile",
+    [
+        "urn:cen.eu:en16931:2017#compliant#urn:factur-x.eu:1p0:basic",
+        "urn:cen.eu:en16931:2017#compliant#urn:zugferd.de:2p0:basic",
+    ],
+)
+def test_basic_profile_pdf_is_claimed_and_parsed(
+    tmp_path: Path,
+    cii_invoice_bytes: bytes,
+    profile: str,
+) -> None:
+    """BASIC is a CIUS of EN 16931, i.e. a valid E-Rechnung."""
+    xml = _cii_with_profile(cii_invoice_bytes, profile)
+    out = _pdf_with_attachment(tmp_path / "basic.pdf", xml)
+    assert ZUGFeRDParser.score("application/pdf", "basic.pdf", out) == 100
+
+    with ZUGFeRDParser() as parser:
+        parser.parse(out, "application/pdf")
+        assert parser.get_archive_path() is not None
+        assert parser.get_date() is not None
+        assert profile in (parser.get_text() or "")
 
 
 def test_parse_raises_for_stub_attachment(tmp_path: Path) -> None:

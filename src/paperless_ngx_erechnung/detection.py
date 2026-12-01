@@ -43,16 +43,31 @@ _XML_PARSER = etree.XMLParser(
 _UBL_NSMAP = {"cbc": _NS_CBC}
 _CII_NSMAP = {"rsm": _NS_CII, "ram": _NS_RAM}
 
-# XRechnung is the German CIUS. Factur-X/ZUGFeRD profiles below EN16931
-# (MINIMUM, BASIC WL, BASIC) are intentionally not accepted here.
+# XRechnung is the German CIUS. The Factur-X/ZUGFeRD profiles MINIMUM and
+# BASIC WL carry no line items and are not invoices in the sense of EN 16931,
+# so they are intentionally not accepted here.
 _XRECHNUNG_PROFILE_MARKER = "xrechnung"
 
 # The EN 16931 (COMFORT) profile is identified by the bare CEN URN with no
 # vendor suffix. In CII / Factur-X this is the canonical identifier of a
-# valid German E-Rechnung, so it is accepted on the CII path. In UBL the same
-# value just means "generic EN16931" rather than the German XRechnung CIUS,
-# so _require_ubl_xrechnung_profile deliberately does not accept it.
+# valid German E-Rechnung, so it is accepted on the CII path.
 _CII_EN16931_COMFORT_PROFILE = "urn:cen.eu:en16931:2017"
+
+# UBL has no sub-EN16931 profiles, so any CustomizationID that references the
+# EN 16931 URN is accepted: the bare URN as well as national or network CIUS
+# built on it (XRechnung, the Dutch NLCIUS, Peppol BIS Billing 3.0, ...). The
+# KoSIT visualization renders all of them. Matched as a substring because a
+# CIUS wraps it, e.g. ``urn:cen.eu:en16931:2017#compliant#urn:fdc:nen.nl:...``.
+_UBL_EN16931_PROFILE_MARKER = "urn:cen.eu:en16931:2017"
+
+# BASIC is a subset (CIUS) of EN 16931 and therefore a valid E-Rechnung. Its
+# profile URN wraps the Factur-X/ZUGFeRD spec URN, e.g.
+# ``urn:cen.eu:en16931:2017#compliant#urn:factur-x.eu:1p0:basic``. Matched as a
+# suffix, not a substring, so that BASIC WL (``...:basicwl``) stays declined.
+_FACTUR_X_BASIC_PROFILE_SUFFIXES = (
+    "urn:factur-x.eu:1p0:basic",
+    "urn:zugferd.de:2p0:basic",
+)
 
 # EXTENDED is a superset of EN16931. Its real-world profile URN is a composite
 # that wraps the Factur-X/ZUGFeRD spec URN, e.g.
@@ -151,7 +166,7 @@ def validate_german_erechnung_xml(xml_bytes: bytes) -> None:
         raise ErechnungValidationError(msg)
 
     if root.tag.startswith("{urn:oasis:names:specification:ubl:schema:xsd:"):
-        _require_ubl_xrechnung_profile(root)
+        _require_ubl_en16931_profile(root)
     elif root.tag == f"{{{_NS_CII}}}CrossIndustryInvoice":
         _require_cii_german_erechnung_profile(root)
 
@@ -255,21 +270,22 @@ def _format_tag(tag: str) -> str:
     return f"<{tag}>" if "}" not in tag else f"<{tag.split('}', 1)[1]}>"
 
 
-def _require_ubl_xrechnung_profile(root: etree._Element) -> None:
+def _require_ubl_en16931_profile(root: etree._Element) -> None:
     ids = root.xpath("cbc:CustomizationID/text()", namespaces=_UBL_NSMAP)
     if not ids:
         msg = (
-            "Not a German E-Rechnung: <cbc:CustomizationID> element is missing. "
-            "An XRechnung invoice must declare a CIUS, e.g. "
+            "Not an EN 16931 invoice: <cbc:CustomizationID> element is missing. "
+            "An EN 16931 UBL invoice must declare its specification, e.g. "
             "urn:cen.eu:en16931:2017#compliant#urn:xoev-de:kosit:standard:xrechnung_3.0."
         )
         raise ErechnungValidationError(msg)
-    if not any(_XRECHNUNG_PROFILE_MARKER in value.lower() for value in ids):
+    accepted = (_UBL_EN16931_PROFILE_MARKER, _XRECHNUNG_PROFILE_MARKER)
+    if not any(marker in value.lower() for value in ids for marker in accepted):
         sample = ids[0].strip()
         msg = (
-            f"Not a German E-Rechnung: CustomizationID {sample!r} is not the "
-            f"XRechnung CIUS (expected a value containing "
-            f"{_XRECHNUNG_PROFILE_MARKER!r})."
+            f"Not an EN 16931 invoice: CustomizationID {sample!r} does not "
+            f"reference EN 16931 (expected a value containing "
+            f"{_UBL_EN16931_PROFILE_MARKER!r}, e.g. the XRechnung CIUS)."
         )
         raise ErechnungValidationError(msg)
 
@@ -284,7 +300,7 @@ def _require_cii_german_erechnung_profile(root: etree._Element) -> None:
     if not ids:
         msg = (
             "Not a German E-Rechnung: GuidelineSpecifiedDocumentContextParameter/ID "
-            "is missing. Expected an XRechnung CIUS or a Factur-X EN16931+ profile URN."
+            "is missing. Expected an XRechnung CIUS or a Factur-X BASIC+ profile URN."
         )
         raise ErechnungValidationError(msg)
 
@@ -295,6 +311,8 @@ def _require_cii_german_erechnung_profile(root: etree._Element) -> None:
             return
         if normalized == _CII_EN16931_COMFORT_PROFILE:
             return
+        if normalized.endswith(_FACTUR_X_BASIC_PROFILE_SUFFIXES):
+            return
         if any(marker in normalized for marker in _FACTUR_X_EXTENDED_PROFILE_MARKERS):
             return
         declined.append(value.strip())
@@ -302,8 +320,8 @@ def _require_cii_german_erechnung_profile(root: etree._Element) -> None:
     sample = declined[0] if declined else "<empty>"
     msg = (
         f"Not a German E-Rechnung: profile URN {sample!r} is not accepted "
-        f"(expected XRechnung CIUS or Factur-X/ZUGFeRD EN16931 (COMFORT)/EXTENDED; "
-        f"sub-EN16931 profiles like BASIC, BASIC WL and MINIMUM are intentionally "
-        f"declined)."
+        f"(expected XRechnung CIUS or Factur-X/ZUGFeRD BASIC, EN16931 (COMFORT) "
+        f"or EXTENDED; the BASIC WL and MINIMUM profiles are not invoices and "
+        f"are intentionally declined)."
     )
     raise ErechnungValidationError(msg)

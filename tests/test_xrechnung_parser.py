@@ -95,7 +95,7 @@ def test_parse_raises_parse_error_with_line_column_for_malformed_xml(
     assert "line " in msg and "column " in msg
 
 
-def test_parse_raises_parse_error_for_generic_en16931(tmp_path: Path) -> None:
+def test_parse_raises_parse_error_for_non_en16931_ubl(tmp_path: Path) -> None:
     from documents.parsers import ParseError  # noqa: PLC0415
 
     f = tmp_path / "generic.xml"
@@ -103,15 +103,15 @@ def test_parse_raises_parse_error_for_generic_en16931(tmp_path: Path) -> None:
         """<?xml version="1.0"?>
 <Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"
          xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">
-  <cbc:CustomizationID>urn:cen.eu:en16931:2017</cbc:CustomizationID>
+  <cbc:CustomizationID>urn:example:custom:1.0</cbc:CustomizationID>
 </Invoice>
 """,
     )
     with XRechnungParser() as parser, pytest.raises(ParseError) as excinfo:
         parser.parse(f, "application/xml", produce_archive=False)
     msg = str(excinfo.value)
+    assert "urn:example:custom:1.0" in msg
     assert "urn:cen.eu:en16931:2017" in msg
-    assert "xrechnung" in msg.lower()
 
 
 def test_score_wins_for_xrechnung(ubl_invoice_path: Path) -> None:
@@ -251,3 +251,29 @@ def test_thumbnail_after_parse(ubl_invoice_path: Path) -> None:
 
         assert thumb.is_file()
         assert thumb.read_bytes()[:4] == b"RIFF"  # WebP magic
+
+
+@needs_rendering
+def test_full_parse_of_non_xrechnung_en16931_ubl(
+    tmp_path: Path,
+    ubl_invoice_bytes: bytes,
+) -> None:
+    """An EN 16931 UBL invoice with a foreign CIUS (Dutch NLCIUS) is stored."""
+    import re  # noqa: PLC0415
+
+    xml, count = re.subn(
+        rb"<cbc:CustomizationID>.*?</cbc:CustomizationID>",
+        b"<cbc:CustomizationID>urn:cen.eu:en16931:2017#compliant#"
+        b"urn:fdc:nen.nl:nlcius:v1.0</cbc:CustomizationID>",
+        ubl_invoice_bytes,
+    )
+    assert count == 1
+    f = tmp_path / "nlcius.xml"
+    f.write_bytes(xml)
+
+    with XRechnungParser() as parser:
+        parser.parse(f, "application/xml")
+        archive = parser.get_archive_path()
+        assert archive is not None and archive.stat().st_size > 0
+        assert parser.get_text()
+        assert parser.get_date() is not None
