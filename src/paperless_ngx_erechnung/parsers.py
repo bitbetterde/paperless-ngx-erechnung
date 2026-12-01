@@ -29,8 +29,8 @@ from typing import Self
 from paperless_ngx_erechnung import __version__
 from paperless_ngx_erechnung.detection import ErechnungValidationError
 from paperless_ngx_erechnung.detection import is_german_erechnung_xml
+from paperless_ngx_erechnung.detection import is_zugferd_pdf
 from paperless_ngx_erechnung.detection import looks_like_erechnung_xml
-from paperless_ngx_erechnung.detection import pdf_has_zugferd_attachment_name
 from paperless_ngx_erechnung.detection import validate_german_erechnung_xml
 from paperless_ngx_erechnung.detection import validate_zugferd_pdf
 from paperless_ngx_erechnung.extraction import BusinessTerm
@@ -506,11 +506,12 @@ class ZUGFeRDParser:
         # See XRechnungParser.score for the path-None rationale.
         if path is None:
             return _WIN_SCORE
-        # Sniff only — claim any PDF that embeds a spec-named attachment so
-        # parse() can raise a precise reason if the attachment turns out to
-        # be missing / unreadable / non-conformant. Plain PDFs fall through
-        # to the built-in Tesseract parser.
-        if not pdf_has_zugferd_attachment_name(path):
+        # Validate fully before claiming. Unlike XML, a PDF we decline is
+        # still stored by the built-in parser, so claiming one we would then
+        # reject in parse() (unaccepted profile, broken or missing embedded
+        # XML, encrypted file) would turn a storable document into a failed
+        # consume task.
+        if not is_zugferd_pdf(path):
             return None
         return _WIN_SCORE
 
@@ -563,10 +564,9 @@ class ZUGFeRDParser:
             msg = f"ZUGFeRD source file not found: {document_path}"
             raise ParseError(msg)
 
-        # Validate the embedded XML strictly here so any failure surfaces in
-        # the UI with a useful message ("no attachment", "embedded XML
-        # malformed at line X", "profile URN not accepted", ...). score()
-        # already confirmed an attachment with a spec name exists.
+        # score() only claims PDFs that pass this same validation, so this
+        # normally succeeds; it is repeated to obtain the XML bytes and to
+        # fail with a useful message if parse() is ever reached another way.
         try:
             xml_bytes = validate_zugferd_pdf(document_path)
         except ErechnungValidationError as exc:

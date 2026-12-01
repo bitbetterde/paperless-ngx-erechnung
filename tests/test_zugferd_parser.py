@@ -172,27 +172,59 @@ def test_parse_raises_for_missing_file(tmp_path: Path) -> None:
 
 
 # --------------------------------------------------------------------------- #
-# parse() error-message contract — every rejection path tells the user why.
+# Rejected PDFs: score() declines them so the built-in PDF parser stores the
+# file; parse() still explains why if it is ever called directly.
 # --------------------------------------------------------------------------- #
 
 
-def test_score_claims_pdf_with_broken_attachment(tmp_path: Path) -> None:
-    """Sniff matches on the filename alone so parse() can produce a real error."""
+def _pdf_with_attachment(path: Path, xml: bytes) -> Path:
     import pikepdf  # noqa: PLC0415
 
     pdf = pikepdf.Pdf.new()
     pdf.add_blank_page(page_size=(595, 842))
     pdf.attachments["factur-x.xml"] = pikepdf.AttachedFileSpec(
         pdf,
-        b"<root/>",
+        xml,
         filename="factur-x.xml",
         mime_type="text/xml",
         relationship=pikepdf.Name("/Alternative"),
     )
-    out = tmp_path / "stub.pdf"
-    pdf.save(str(out))
-    score = ZUGFeRDParser.score("application/pdf", "stub.pdf", out)
-    assert score is not None and score > 10
+    pdf.save(str(path))
+    return path
+
+
+def test_score_declines_pdf_with_broken_attachment(tmp_path: Path) -> None:
+    """A spec-named attachment alone is not enough to claim the PDF."""
+    out = _pdf_with_attachment(tmp_path / "stub.pdf", b"<root/>")
+    assert ZUGFeRDParser.score("application/pdf", "stub.pdf", out) is None
+
+
+@pytest.mark.parametrize(
+    "profile",
+    [
+        "urn:factur-x.eu:1p0:minimum",
+        "urn:factur-x.eu:1p0:basicwl",
+        "urn:cen.eu:en16931:2017#compliant#urn:factur-x.eu:1p0:basic",
+    ],
+)
+def test_score_declines_pdf_with_unaccepted_profile(
+    tmp_path: Path,
+    cii_invoice_bytes: bytes,
+    profile: str,
+) -> None:
+    """Sub-EN16931 profiles fall through to the built-in PDF parser."""
+    import re  # noqa: PLC0415
+
+    xml, count = re.subn(
+        rb"(<ram:GuidelineSpecifiedDocumentContextParameter>\s*<ram:ID>)"
+        rb".*?(</ram:ID>)",
+        lambda m: m.group(1) + profile.encode() + m.group(2),
+        cii_invoice_bytes,
+        flags=re.DOTALL,
+    )
+    assert count == 1
+    out = _pdf_with_attachment(tmp_path / "sub.pdf", xml)
+    assert ZUGFeRDParser.score("application/pdf", "sub.pdf", out) is None
 
 
 def test_parse_raises_for_stub_attachment(tmp_path: Path) -> None:

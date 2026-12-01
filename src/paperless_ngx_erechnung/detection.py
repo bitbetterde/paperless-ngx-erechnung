@@ -111,8 +111,9 @@ def pdf_has_zugferd_attachment_name(path: Path) -> bool:
 
     Walks ``/Names/EmbeddedFiles`` and returns True on any case-insensitive
     name hit, regardless of whether the attachment is well-formed XML.
-    ``ZUGFeRDParser.score()`` uses this to claim the file so ``parse()`` can
-    raise specific errors when the attachment is broken or non-German.
+    Not used for parser dispatch: ``ZUGFeRDParser.score()`` requires the
+    full :func:`is_zugferd_pdf` check so that PDFs it would reject stay with
+    the built-in parser.
     """
     try:
         import pikepdf
@@ -169,7 +170,8 @@ def validate_zugferd_pdf(path: Path) -> bytes:
 
     try:
         pdf_cm = pikepdf.open(str(path))
-    except pikepdf.PdfError as exc:
+    except (pikepdf.PasswordError, pikepdf.PdfError) as exc:
+        # PasswordError is not a subclass of PdfError.
         msg = f"PDF could not be opened: {exc}"
         raise ErechnungValidationError(msg) from exc
     except OSError as exc:
