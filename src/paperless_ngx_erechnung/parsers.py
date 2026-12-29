@@ -51,6 +51,11 @@ logger = logging.getLogger("paperless_ngx_erechnung.parsers")
 # our detection callbacks confirm a match; returning None when they don't
 # means Paperless falls back to the built-in path with no interference.
 _WIN_SCORE = 100
+# Capability-probe score (< 10, the built-in Paperless-ngx parser score)
+# so path-less registry lookups (e.g. get_default_file_extension during
+# document_exporter) let the built-in PDF parser win instead of logging
+# ZUGFeRDParser for every ordinary PDF.
+_CAPABILITY_PROBE_SCORE = 1
 
 _AUTHOR = "Moritz Stückler"
 _URL = "https://github.com/bitbetterde/paperless-ngx-erechnung"
@@ -503,9 +508,14 @@ class ZUGFeRDParser:
     ) -> int | None:
         if mime_type not in _ZUGFERD_MIME_TYPES:
             return None
-        # See XRechnungParser.score for the path-None rationale.
+        # Capability probe (path=None): return a positive score below
+        # Paperless-ngx's built-in score (10) so is_mime_type_supported()
+        # still sees application/pdf as supported, while path-less lookups
+        # (such as get_default_file_extension() during document_exporter)
+        # select the built-in PDF parser rather than logging ZUGFeRDParser
+        # as the handler for every non-e-invoice PDF.
         if path is None:
-            return _WIN_SCORE
+            return _CAPABILITY_PROBE_SCORE
         # Validate fully before claiming. Unlike XML, a PDF we decline is
         # still stored by the built-in parser, so claiming one we would then
         # reject in parse() (unaccepted profile, broken or missing embedded
