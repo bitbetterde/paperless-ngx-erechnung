@@ -316,15 +316,48 @@ def test_sniff_misses_unrelated_xml() -> None:
     assert not looks_like_erechnung_xml(b"<config><logger level='INFO'/></config>")
 
 
-def test_sniff_misses_xml_with_namespace_past_4kb() -> None:
-    # Marker beyond the sniff window — we intentionally don't read further.
+def test_sniff_matches_xml_after_large_leading_license_comment() -> None:
+    # Official FeRD sample XMLs place a 4.5–8.5 KB bilingual license comment
+    # before the root element (issue #20).
     payload = (
+        b'<?xml version="1.0" encoding="UTF-8"?>\n'
         b"<!--"
-        + b" " * 5000
+        + b" Nutzungsrechte " * 600
+        + b"-->\n"
+        b"<rsm:CrossIndustryInvoice "
+        b'xmlns:rsm="urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100"/>'
+    )
+    assert len(payload) > 9000
+    assert looks_like_erechnung_xml(payload)
+
+
+def test_sniff_misses_xml_with_namespace_past_4kb_body() -> None:
+    # Marker buried past the sniff window inside the document body must not match.
+    payload = (
+        b"<config><blob>"
+        + b"x" * 5000
+        + b"</blob>"
+        + b"urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"
+        + b"</config>"
+    )
+    assert not looks_like_erechnung_xml(payload)
+
+
+def test_sniff_misses_xml_with_unclosed_or_oversized_leading_comment() -> None:
+    unclosed = (
+        b"<!--"
+        + b"x" * 10000
+        + b"urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"
+    )
+    assert not looks_like_erechnung_xml(unclosed)
+
+    oversized = (
+        b"<!--"
+        + b" " * 70000
         + b"-->"
         + b"urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"
     )
-    assert not looks_like_erechnung_xml(payload)
+    assert not looks_like_erechnung_xml(oversized)
 
 
 def test_pdf_attachment_name_sniff_finds_factur_x(

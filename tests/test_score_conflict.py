@@ -27,6 +27,19 @@ def test_xrechnung_declines_random_xml(tmp_path: Path) -> None:
     assert XRechnungParser.score("application/xml", "config.xml", f) is None
 
 
+def test_xrechnung_accepts_xml_with_large_leading_license_comment(
+    tmp_path: Path,
+    cii_invoice_bytes: bytes,
+) -> None:
+    comment = b"<!-- " + (b"FeRD license header text " * 400) + b" -->\n"
+    decl, sep, rest = cii_invoice_bytes.partition(b"?>")
+    assert sep == b"?>"
+    f = tmp_path / "EN16931_Einfach.xml"
+    f.write_bytes(decl + sep + b"\n" + comment + rest)
+    assert len(comment) > 9000
+    assert XRechnungParser.score("text/xml", f.name, f) == 100
+
+
 # --------------------------------------------------------------------------- #
 # Capability probe: paperless-ngx calls score() with path=None from
 # is_mime_type_supported() to decide whether the upload endpoint should
