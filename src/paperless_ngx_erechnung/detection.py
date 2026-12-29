@@ -97,6 +97,40 @@ _XML_SNIFF_MARKERS: tuple[bytes, ...] = (
     b"urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100",
 )
 _XML_SNIFF_BYTES = 4096
+# Official FeRD ZUGFeRD / XRechnung sample XMLs carry bilingual license
+# comments (4.5–8.5 KB+) before the root tag. Allow skipping leading XML
+# prologue constructs (BOM, whitespace, PIs, comments) up to 64 KiB while
+# still inspecting only the first _XML_SNIFF_BYTES after the prologue.
+XML_SNIFF_MAX_BYTES = 65536
+
+
+def _skip_xml_prologue(xml_bytes: bytes) -> bytes:
+    """Advance past UTF-8 BOM, whitespace, XML declarations/PIs, and comments.
+
+    Stops cleanly on the first element start or at ``XML_SNIFF_MAX_BYTES`` so
+    scoring untrusted files stays O(1)-bounded in time and memory.
+    """
+    data = xml_bytes[:XML_SNIFF_MAX_BYTES]
+    n = len(data)
+    pos = 3 if data.startswith(b"\xef\xbb\xbf") else 0
+
+    while pos < n:
+        while pos < n and data[pos] in b" \t\r\n":
+            pos += 1
+        if data.startswith(b"<!--", pos):
+            end = data.find(b"-->", pos + 4)
+            if end == -1:
+                return b""
+            pos = end + 3
+        elif data.startswith(b"<?", pos):
+            end = data.find(b"?>", pos + 2)
+            if end == -1:
+                return b""
+            pos = end + 2
+        else:
+            break
+
+    return data[pos:]
 
 
 class ErechnungValidationError(ValueError):
@@ -117,7 +151,7 @@ def looks_like_erechnung_xml(xml_bytes: bytes) -> bool:
     string) are acceptable — they'll fail validation and produce a clear
     "wrong root" or parse-error message.
     """
-    head = xml_bytes[:_XML_SNIFF_BYTES]
+    head = _skip_xml_prologue(xml_bytes)[:_XML_SNIFF_BYTES]
     return any(marker in head for marker in _XML_SNIFF_MARKERS)
 
 

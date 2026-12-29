@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING
 from typing import Self
 
 from paperless_ngx_erechnung import __version__
+from paperless_ngx_erechnung.detection import XML_SNIFF_MAX_BYTES
 from paperless_ngx_erechnung.detection import ErechnungValidationError
 from paperless_ngx_erechnung.detection import is_german_erechnung_xml
 from paperless_ngx_erechnung.detection import is_zugferd_pdf
@@ -295,7 +296,8 @@ class XRechnungParser:
         # actually a valid German E-Rechnung. Without claiming, the user
         # only ever sees "Unsupported mime type" from consumer.py.
         try:
-            head = path.read_bytes()[:8192]
+            with path.open("rb") as fh:
+                head = fh.read(XML_SNIFF_MAX_BYTES)
         except OSError:
             return None
         if not looks_like_erechnung_xml(head):
