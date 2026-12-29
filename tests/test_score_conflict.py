@@ -46,7 +46,19 @@ def test_xrechnung_rejects_capability_probe_for_unrelated_mime() -> None:
 
 
 def test_zugferd_accepts_capability_probe_for_pdf() -> None:
-    assert ZUGFeRDParser.score("application/pdf", "", path=None) is not None
+    score = ZUGFeRDParser.score("application/pdf", "", path=None)
+    assert score is not None
+    # Must stay below Paperless-ngx's built-in PDF parser score (10) so
+    # path-less lookups (e.g. document_exporter -> get_default_file_extension)
+    # do not select ZUGFeRDParser for ordinary PDFs (issue #17).
+    assert score < 10
+
+
+def test_zugferd_capability_probe_yields_to_builtin_pdf_parser() -> None:
+    builtin_pdf_score = 10
+    zugferd_probe = ZUGFeRDParser.score("application/pdf", "", path=None)
+    assert zugferd_probe is not None
+    assert builtin_pdf_score > zugferd_probe
 
 
 def test_zugferd_rejects_capability_probe_for_unrelated_mime() -> None:
